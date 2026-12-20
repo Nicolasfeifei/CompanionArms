@@ -32,6 +32,7 @@ struct alignas(16) Record {
     U children() const { return at<U>(56); }
 };
 struct Inventory {
+    Guid characterKey{},lockerKey{};
     int inv=-1, playerInv=-1;
     const char* why="inventory";
     U detail=0;
@@ -85,10 +86,13 @@ struct Inventory {
         if(!select(root,0x4F31C2D3,slots[who],owner)) return false;
         why="locker";
         if(!select(owner,0x7A2BBA25,0,locker) || locker.children()>512) return false;
+        if(!(locker.parent()==owner.key()) || !(owner.parent()==root.key())) return false;
+        characterKey=owner.key();
+        lockerKey=locker.key();
         for(U i=0;i<locker.children();++i) {
             why="weapon record";
             Record w;
-            if(!child(locker,i,w)) return false;
+            if(!child(locker,i,w) || !(w.parent()==lockerKey)) return false;
             if(w.slot()!=0x7A78C04D) continue; // exclude inaccessible, thrown and special slots
             Kind k=classify(w.item());
             if(k==Kind::other) continue;

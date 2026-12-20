@@ -35,7 +35,8 @@ void node(int key,int parent,U item,U slot=0,bool fitted=false) {
 alignas(16) unsigned char actor[256],bag[512],mapData[128],item[128],definition[32];
 Q manager=12345;
 U selected=0;
-bool wrongOwner=false;
+unsigned char lockerNode[128],characterNode[128];
+bool wrongOwner=false,playerField=false;
 template<class T> void put(unsigned char* b,int off,T x) { std::memcpy(b+off,&x,sizeof x); }
 void transaction(Q w,U* receipt,Q obj,bool take) {
     assert(w==Q(bag)+0x190 && obj==Q(item) && selected>=1 && selected<=2);
@@ -61,7 +62,12 @@ void setup() {
         assert(rec.parent().lo==Q(6-leadIndex));
         selected=rec.item();
         put(item,32,*key); put(item,56,Q(definition)); put(definition,8,selected);
-        put(item,64,U(0x7A78C04D)); put(item,88,invIds[wrongOwner?leadIndex:1-leadIndex]);
+        put(item,64,U(0x7A78C04D)); put(item,88,playerField?invIds[leadIndex]:(on[1-leadIndex][selected]?invIds[1-leadIndex]:-1073741800));
+        put(item,48,Q(lockerNode)); put(lockerNode,48,Q(characterNode));
+        put(lockerNode,32,CarryEngine::internal(rec.parent()));
+        auto branch=db.at(int(rec.parent().lo)).parent();
+        if(wrongOwner) branch.lo=3+leadIndex;
+        put(characterNode,32,CarryEngine::internal(branch));
         return Q(item);
     };
     engine.weaponSlot=[](U x)->unsigned char { return x==0x7A78C04D; };
@@ -231,6 +237,9 @@ int main() {
     assert(draws==startDraws && hands[0]==3);
     hands[1]=emptyHand; tick(30);
     assert(draws==startDraws && hands[0]==3);
+    wrongOwner=false; playerField=true; s.reset();
+    tick(230); assert(transfers==prev+4 && s.gate.failures==2 && !s.pending.n);
+    std::puts("PASS: alternate storage, wrong character and player field guards");
     std::puts("PASS: no holster loop against AI pistol, no new weapons, foreign owner rejected");
     std::puts("PASS: idle scan budget, refused carry, per-owner GUID equipment and verification");
     std::puts("PASS: signed inventory handles, owner isolation, seated 0->1->2->0, invalid -1");

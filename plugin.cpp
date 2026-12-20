@@ -172,20 +172,21 @@ struct Session {
             auto& g=p.move[i];
             Record check;
             if(carries(pair.mate,g.id)==p.take || !tree.read(g.key,check)
-               || check.item()!=g.id || check.slot()!=0x7A78C04D) return;
+               || !(check.parent()==tree.lockerKey) || check.item()!=g.id || check.slot()!=0x7A78C04D) return;
             note("%s%s %08X suppressed=%d vehicle=%d mateInv=%d equipFlag=%d",cfg.observe?"Observe: ":"",p.take?"take":"stow",g.id,g.quiet,seated,tree.inv,int(check.data[40]));
         }
         if(cfg.observe) { gate.after=now+5000; return; }
         auto& gun=p.move[0];
         U receipt=0;
         if(tree.inv==tree.playerInv) { note("Cannot isolate inventories"); return; }
-        if(auto why=engine.request(pair.mate,tree.inv,gun,p.take,receipt)) {
-            note("Carry skipped: %s",why);
+        int field58=-1;
+        if(auto why=engine.request(pair.mate,tree,gun,p.take,receipt,field58)) {
+            note("Carry skipped: %s field58=%d playerInv=%d",why,field58,tree.playerInv);
             gate.fail(now);
             if(gate.failures<2) nextScan=gate.after;
             return;
         }
-        note("Carry request item=%08X receipt=%08X previous=%d",gun.id,receipt,have);
+        note("Carry request item=%08X receipt=%08X previous=%d field58=%d",gun.id,receipt,have,field58);
         beforeRequest=have;
         pending=p;
         deadline=now+3200;
@@ -276,7 +277,7 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.5 experimental / 1794606036 original weapons only");
+    note("CompanionArms 0.1.6 experimental / 1794606036 original weapons only");
     if(engine.open()) note("Carry engine ready");
     else note("Carry engine unavailable at %08X; hand sync only",engine.mismatch);
     static Session s{};

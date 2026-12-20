@@ -68,7 +68,8 @@ struct CarryEngine {
         stow=reinterpret_cast<Stow>(base+0x2EE5710);
         return true;
     }
-    const char* request(Ped mate,int inv,const Gun& gun,bool pickup,U& transaction) const {
+    const char* request(Ped mate,const Inventory& tree,const Gun& gun,bool pickup,U& transaction,int& field58) const {
+        int inv=tree.inv;
         if(!resolve || inv==-1 || !mate.valid() || gun.kind!=Kind::longGun ||
            !gun.key.valid() || gun.carried==pickup) return "unsupported or stale";
         alignas(16) Ped handle=mate;
@@ -88,8 +89,18 @@ struct CarryEngine {
         U model=0,slot=0;
         if(!definition || !read(definition+8,model) || model!=gun.id) return "model mismatch";
         if(!read(item+0x40,slot) || slot!=0x7A78C04D || !weaponSlot(slot)) return "not a weapon slot";
-        int owner=-1;
-        if(!read(item+0x58,owner) || (owner!=-1 && owner!=inv)) return "other inventory owns weapon";
+        // A stored item's +58 field need not equal the recipient inventory.
+        // Require the live item to belong to the same locker and character
+        // that we just enumerated, even if the map is shared by both leads.
+        if(!read(item+0x58,field58)) return "missing inventory field";
+        if(field58==tree.playerInv) return "player inventory field";
+        if(!pickup && field58!=-1 && field58!=inv) return "unexpected carrier";
+        Q locker=ptr(item+0x30),actorNode=locker?ptr(locker+0x30):0;
+        Guid l{},a{};
+        if(!locker || !actorNode || !tree.lockerKey.valid() || !tree.characterKey.valid()
+           || !read(locker+0x20,l) || !(l==internal(tree.lockerKey))
+           || !read(actorNode+0x20,a) || !(a==internal(tree.characterKey)))
+            return "original branch mismatch";
         alignas(16) U receipt[16]{};
         if(pickup) take(bag+0x190,receipt,item,0x100000001ull,0x7F13EB4Au);
         else stow(bag+0x190,receipt,item);
