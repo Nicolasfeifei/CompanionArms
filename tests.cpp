@@ -8,6 +8,7 @@ using namespace arms;
 namespace fake {
 Q native, args[16], result[2];
 int poses=0;
+int invIds[]={-1073741821,-1073741822};
 int argc=0, transfers=0, draws=0, leadIndex=0;
 bool refuse=false, delay=false, loading=false, stranger=false, broken=false, riding=false;
 Ped heroes[2]={{5,101},{6,102}};
@@ -61,12 +62,13 @@ Q* call() {
         case id::ped: ent(heroes[ped()]); break;
         case id::vehicle: result[0]=riding; break;
         case id::exists: case id::valid: result[0]=1; break;
-        case id::inventory: assert(ped()==leadIndex); result[0]=17; break;
+        case id::inventory: result[0]=U(invIds[ped()]); break;
         case id::find: *reinterpret_cast<Guid*>(args[4])=Guid{2,0}; result[0]=1; break;
         case id::read: case id::child: {
-            assert(args[0]==17 && argc==4);
+            assert((args[0]==U(invIds[0]) || args[0]==U(invIds[1])) && argc==4);
             int k=int(reinterpret_cast<Guid*>(args[1])->lo);
             if(native==id::child) k=children.at(k).at(args[2]);
+            if(k>=11 && k<=24) assert(args[0]==U(invIds[k/10-1]));
             if(broken && k==6) break;
             std::memcpy(reinterpret_cast<void*>(args[native==id::read?2:3]),db.at(k).data,256);
             result[0]=1;
@@ -86,7 +88,7 @@ Q* call() {
             ++transfers;
             for(U i=0;i<b->size;++i) {
                 auto e=b->items[i];
-                assert(e->inv==17 && !e->draw && (e->direction==1 || e->direction==2));
+                assert(e->inv==invIds[ped()] && !e->draw && (e->direction==1 || e->direction==2));
                 Q k; std::memcpy(&k,e->guid,8);
                 assert(db.at(int(k)).parent().lo==Q(5+ped()));
                 U w=db.at(int(k)).item();
@@ -143,7 +145,7 @@ int main() {
     on[1][1]=on[1][2]=false;
     loading=true; tick(20); loading=false;
     stranger=true; tick(20); stranger=false;
-    riding=true; tick(20); riding=false;
+    assert(transfers==5); // loading and unknown partner remain blocked
     broken=true; tick(20); broken=false;
     assert(transfers==5);
     cfg.observe=true; hands[0]=3;
@@ -167,6 +169,18 @@ int main() {
     hands[1]=emptyHand; leadIndex=1;
     tick(12); assert(hands[0]==emptyHand);
     assert(transfers==before && poses==base);
+    broken=false; s.reset(); cfg.prefer=true;
+    on[0][1]=on[0][2]=false; on[1][1]=true; on[1][2]=false;
+    int saved=invIds[0]; invIds[0]=-1;
+    tick(20); assert(transfers==before);
+    invIds[0]=saved;
+    tick(30); assert(on[0][2] && !on[0][1] && transfers==before+1);
+    on[1][2]=true;
+    tick(30); assert(on[0][1] && on[0][2] && transfers==before+2);
+    on[1][1]=on[1][2]=false;
+    tick(30); assert(!on[0][1] && !on[0][2] && transfers==before+3);
+    assert(hands[0]==emptyHand && hands[1]==emptyHand);
+    std::puts("PASS: signed inventory handles, owner isolation, seated 0->1->2->0, invalid -1");
     std::puts("PASS: seated role switch, holster, same-class switch with broken inventory, no seated pose clears");
     std::puts("PASS: ViceHook simulation, both protagonists, 0/1/2, suppressors, hand sync, guards and bounded retries");
 }

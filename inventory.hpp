@@ -32,7 +32,7 @@ struct alignas(16) Record {
     U children() const { return at<U>(56); }
 };
 struct Inventory {
-    int inv=-1;
+    int inv=-1, playerInv=-1;
     const char* why="inventory";
     U detail=0;
     int budget=0;
@@ -48,7 +48,10 @@ struct Inventory {
     }
     bool root(Record& r) {
         alignas(16) Guid zero[2]{}, g[2]{};
-        if(!api.get<U>(id::find,inv,zero,0x350BCC77u,0x3DABBFA7u,g)) return false;
+        why="wardrobe/wallet lookup";
+        if(!api.get<U>(id::find,inv,zero,0x350BCC77u,0x3DABBFA7u,g)
+           && !api.get<U>(id::find,inv,zero,0x7C407083u,0xF8248DC6u,g)) return false;
+        why="inventory parent";
         for(int i=0;i<8;++i) {
             if(!read(g[0],r)) return false;
             g[0]=r.parent();
@@ -102,13 +105,24 @@ struct Inventory {
         return rack.count()<=2;
     }
     bool snapshot(const Pair& pair,Rack& self,Rack& other,bool prefer,const Rack* cache) {
-        inv=api.get<int>(id::inventory,pair.me);
+        // Opaque 32-bit IDs can have the sign bit set. Only -1 is invalid.
+        playerInv=api.get<int>(id::inventory,pair.me);
+        inv=api.get<int>(id::inventory,pair.mate);
+        why="invalid inventory handle";
+        if(playerInv==-1 || inv==-1) return false;
         budget=4096;
         Record r;
-        why="inventory root";
-        if(inv<0 || !root(r)) return false;
-        if(!scan(r,pair.mate,1-pair.who,other,prefer,cache)
-           || !scan(r,pair.me,pair.who,self,false,nullptr)) return false;
+        detail=slots[1-pair.who];
+        if(!root(r) || !scan(r,pair.mate,1-pair.who,other,prefer,cache)) return false;
+        Inventory player;
+        player.inv=playerInv;
+        player.budget=4096;
+        player.detail=slots[pair.who];
+        if(!player.root(r) || !player.scan(r,pair.me,pair.who,self,false,nullptr)) {
+            detail=player.detail;
+            why=player.why;
+            return false;
+        }
         why="carry mismatch";
         // If a gun is demonstrably carried but the matching character branch
         // has no entry for it, don't let an incomplete snapshot turn into a zero.

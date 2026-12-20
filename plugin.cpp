@@ -78,7 +78,7 @@ struct Session {
         Inventory tree;
         nextScan=now+450;
         if(!tree.snapshot(pair,self,other,cfg.prefer,now>=nextParts?nullptr:&mate)) {
-            if(!bad) note("Inventory skipped: %s detail=%08X inv=%d; hands independent",tree.why,tree.detail,tree.inv);
+            if(!bad) note("Inventory skipped: %s detail=%08X playerInv=%d mateInv=%d",tree.why,tree.detail,tree.playerInv,tree.inv);
             mate=other;
             refreshHandRack();
             bad=true;
@@ -86,6 +86,7 @@ struct Session {
             gate.last=-1;
             return;
         }
+        if(bad || seen<0) note("Inventory ready playerInv=%d mateInv=%d weapons=%d/%d",tree.playerInv,tree.inv,self.n,other.n);
         bad=false;
         if(now>=nextParts) nextParts=now+5000;
         mate=other;
@@ -112,7 +113,7 @@ struct Session {
             gate.failures=0;
             gate.after=now+900;
         }
-        if(seated || !cfg.longs || !gate.ready(wanted,now) || wanted==have) return;
+        if(!cfg.longs || !gate.ready(wanted,now) || wanted==have) return;
         Plan p=plan(wanted,other,cfg.prefer);
         if(p.shortage && (change || now>=nextShortage)) {
             note("Not enough eligible long guns; no items created");
@@ -120,11 +121,15 @@ struct Session {
         }
         if(!p.n) return;
         // No yield between snapshot and submission. Never touch the controlled ped.
-        if(!(api.get<Ped>(id::player)==pair.me) || !(api.get<Ped>(id::secondary)==pair.mate)) return;
+        if(!(api.get<Ped>(id::player)==pair.me) || !(api.get<Ped>(id::secondary)==pair.mate)
+           || api.get<int>(id::inventory,pair.mate)!=tree.inv
+           || api.get<int>(id::inventory,pair.me)!=tree.playerInv) return;
         for(int i=0;i<p.n;++i) {
             auto& g=p.move[i];
-            if(carries(pair.mate,g.id)==p.take) return;
-            note("%s%s %08X suppressed=%d",cfg.observe?"Observe: ":"",p.take?"take":"stow",g.id,g.quiet);
+            Record check;
+            if(carries(pair.mate,g.id)==p.take || !tree.read(g.key,check)
+               || check.item()!=g.id || check.slot()!=0x7A78C04D) return;
+            note("%s%s %08X suppressed=%d vehicle=%d mateInv=%d",cfg.observe?"Observe: ":"",p.take?"take":"stow",g.id,g.quiet,seated,tree.inv);
         }
         if(cfg.observe) { gate.after=now+5000; return; }
         if(!submit(pair.mate,tree.inv,p)) {
@@ -208,7 +213,7 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.1 experimental / 1794606036");
+    note("CompanionArms 0.1.2 experimental / 1794606036");
     static Session s{};
     Settings cfg{};
     Q refresh=0;
