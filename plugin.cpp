@@ -51,21 +51,48 @@ struct Settings {
             && hands==b.hands && prefer==b.prefer && range==b.range;
     }
 };
-// Keep detected suppressors first. Shuffle the common unsuppressed choices
-// only when a transfer is actually needed, never while holding a weapon.
-static void shuffleFallback(Rack& rack,U seed) {
-    int front=0;
-    for(int i=0;i<rack.n;++i) {
-        auto& g=rack.guns[i];
-        if(g.carried || g.kind!=Kind::longGun || g.quiet) continue;
-        U group=api.get<U>(id::group,g.id);
-        if(group!=joaat("group_smg") && group!=joaat("group_rifle")
-           && group!=joaat("group_shotgun") && group!=joaat("group_repeater")) continue;
-        std::swap(rack.guns[front],rack.guns[i]);
-        seed^=seed<<13; seed^=seed>>17; seed^=seed<<5;
-        std::swap(rack.guns[front],rack.guns[seed%U(front+1)]);
-        ++front;
+// Draw a category before a model, so owning more shotguns doesn't dilute rifles.
+// One draw per pickup request. Never reroll an already carried loadout.
+static int category(U id) {
+    switch(api.get<U>(id::group,id)) {
+        case joaat("group_rifle"): return 0;
+        case joaat("group_smg"): return 1;
+        case joaat("group_shotgun"): return 2;
+        case joaat("group_sniper"): return 4;
+        default: return 3; // other eligible long guns
     }
+}
+static const Gun* pickupChoice(const Rack& rack,bool prefer,Q seed) {
+    auto draw=[&](int n) {
+        Q z=(seed+=0x9e3779b97f4a7c15ULL);
+        z=(z^(z>>30))*0xbf58476d1ce4e5b9ULL;
+        z=(z^(z>>27))*0x94d049bb133111ebULL;
+        return int((z^(z>>31))%Q(n));
+    };
+    const Gun* picks[5]{};
+    int counts[5]{},heldClass=-1;
+    for(int i=0;i<rack.n;++i) {
+        const auto& g=rack.guns[i];
+        if(g.kind!=Kind::longGun) continue;
+        int k=category(g.id);
+        if(g.carried) { heldClass=k; continue; }
+        if(prefer && picks[k] && picks[k]->quiet!=g.quiet) {
+            if(!g.quiet) continue;
+            counts[k]=0;
+        }
+        if(draw(++counts[k])==0) picks[k]=&g;
+    }
+    int total=0;
+    const Gun* chosen=nullptr;
+    for(int k=0;k<3;++k) {
+        if(!picks[k] || k==heldClass) continue;
+        int weight=k==0?3:1;
+        total+=weight;
+        if(draw(total)<weight) chosen=picks[k];
+    }
+    if(chosen) return chosen;
+    if(heldClass>=0 && heldClass<3 && picks[heldClass]) return picks[heldClass];
+    return picks[3]?picks[3]:picks[4];
 }
 struct Session {
     Pair pair{};
@@ -156,13 +183,17 @@ struct Session {
             if(gate.failures<2) nextScan=std::max(now+400,gate.after);
             return;
         }
-        if(wanted>have && cfg.prefer) shuffleFallback(other,U(now)*2654435761u+0xa34f052d);
         Plan p=plan(wanted,other,cfg.prefer);
         if(p.shortage && (change || now>=nextShortage)) {
             note("Not enough eligible long guns; no items created");
             nextShortage=now+60000;
         }
         if(!p.n) return;
+        if(p.take) {
+            auto selected=pickupChoice(other,cfg.prefer,now);
+            if(!selected) return;
+            p.move[0]=*selected;
+        }
         p.n=1; // wait for actual carry count before requesting another
         // No yield between snapshot and submission. Never touch the controlled ped.
         if(!(api.get<Ped>(id::player)==pair.me) || !(api.get<Ped>(id::secondary)==pair.mate)
@@ -277,7 +308,7 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.6 experimental / 1794606036 original weapons only");
+    note("CompanionArms 0.1.7 experimental / 1794606036 original weapons only");
     if(engine.open()) note("Carry engine ready");
     else note("Carry engine unavailable at %08X; hand sync only",engine.mismatch);
     static Session s{};

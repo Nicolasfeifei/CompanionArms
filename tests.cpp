@@ -120,7 +120,9 @@ Q* call() {
             result[0]=1;
             break;
         }
-        case id::group: result[0]=args[0]<3?joaat("group_rifle"):joaat("group_pistol"); break;
+        case id::group: result[0]=args[0]==5?joaat("group_sniper"):
+            args[0]==6?joaat("group_smg"):args[0]==7?joaat("group_shotgun"):
+            args[0]==8?joaat("group_mg"):args[0]<3?joaat("group_rifle"):joaat("group_pistol"); break;
         case id::carrying: result[0]=args[2]<256 && on[ped()][args[2]]; break;
         case id::held: assert(argc==5); *reinterpret_cast<Q*>(args[2])=hands[ped()]; result[0]=1; break;
         case id::equip:
@@ -190,7 +192,7 @@ int main() {
     tick(30); assert(transfers==10);
     cfg.longs=true; s.reset(); tick(40); assert(transfers==12 && !on[0][1] && !on[0][2]);
     cfg.prefer=false; s.reset(); on[1][1]=true;
-    tick(30); assert(on[0][1] && !on[0][2]);
+    tick(30); assert(on[0][1] != on[0][2]);
     riding=true; broken=true; cfg.prefer=false;
     int before=transfers, base=poses;
     leadIndex=0; hands[0]=emptyHand; hands[1]=4;
@@ -214,15 +216,31 @@ int main() {
     assert(hands[0]==emptyHand && hands[1]==emptyHand);
     Rack sample{};
     for(U i=1;i<=3;++i) sample.add({i,{i,0},i==3?Kind::pistol:Kind::longGun,false,false});
-    int mask=0;
-    for(U i=1;i<=40;++i) {
-        shuffleFallback(sample,i*2654435761u);
-        auto pick=plan(1,sample,true);
-        assert(pick.n==1 && pick.move[0].id<=2);
-        mask|=1<<pick.move[0].id;
+    auto addLong=[&](U id){assert(sample.add({id,{id,0},Kind::longGun,false,true}));};
+    addLong(5); addLong(6); addLong(7); addLong(8);
+    sample.guns[0].quiet=sample.guns[1].quiet=true;
+    int hits[9]{};
+    for(Q i=1;i<=10000;++i) {
+        auto pick=pickupChoice(sample,true,i*100);
+        assert(pick && (pick->id<=2 || pick->id==6 || pick->id==7));
+        ++hits[pick->id];
     }
-    assert(mask==6);
-    std::puts("PASS: random rifle fallback without suppressor information");
+    int rifles=hits[1]+hits[2];
+    assert(rifles>5700 && rifles<6300 && hits[1]>2500 && hits[2]>2500);
+    assert(hits[6]>1750 && hits[7]>1750);
+    std::printf("PASS: 10000 draws rifles=%d SMG=%d shotgun=%d\n",rifles,hits[6],hits[7]);
+    sample.guns[0].carried=true;
+    for(Q i=0;i<100;++i) {
+        auto id=pickupChoice(sample,true,i)->id;
+        assert(id==6 || id==7);
+    }
+    sample.n=4;
+    assert(pickupChoice(sample,true,1)->id==2);
+    sample.guns[1].carried=true;
+    assert(pickupChoice(sample,true,2)->id==5);
+    sample.guns[3].carried=true;
+    assert(!pickupChoice(sample,true,3));
+    std::puts("PASS: different second category, sniper last, no carried duplicates");
     int prior=scans;
     tick(100); assert(scans-prior<=2);
     int prev=transfers;
