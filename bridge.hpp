@@ -164,12 +164,32 @@ struct Batch {
 };
 static_assert(sizeof(Transfer)==48 && offsetof(Transfer,guid)==12 && offsetof(Transfer,direction)==28
     && offsetof(Transfer,draw)==32 && offsetof(Batch,items)==40 && offsetof(Batch,pool)==168);
-inline bool submit(Ped mate,int inv,const Plan& plan) {
+constexpr Q equipGuid=0xC2A86DC7ED046A01, currentVehicle=0xE5D157829F6B52FE,
+            lastVehicle=0xF4F4E615D069188D;
+inline Ped nearbyVehicle(const Pair& pair) {
+    Ped v{};
+    if(ridingIn(pair.mate) && api.exists(currentVehicle))
+        v=api.get<Ped>(currentVehicle,pair.mate,0);
+    else if(api.exists(lastVehicle)) v=api.get<Ped>(lastVehicle);
+    if(!v.valid() || !api.get<U>(id::exists,v)) return {};
+    Vec pos=api.get<Vec>(id::coords,v,1);
+    for(auto p:{pair.me,pair.mate}) {
+        Vec a=api.get<Vec>(id::coords,p,1);
+        float x=a.x-pos.x,y=a.y-pos.y,z=a.z-pos.z;
+        if(!(x*x+y*y+z*z<144)) return {};
+    }
+    return v;
+}
+inline void tryOwnedGun(Ped mate,Guid guid,bool draw) {
+    alignas(16) Guid key[2]={guid,{}};
+    api.get<U>(equipGuid,mate,key,int(draw),0,0,0,0);
+}
+inline bool submit(Ped mate,int inv,const Plan& plan,Ped vehicle) {
     // The game can consume the list asynchronously. Never use a stack pointer.
     static Batch pending[16]{};
     static U next=0;
     auto& b=pending[next++%16];
     b.prepare(inv,plan);
-    return api.get<U>(id::storage,mate,Ped{},&b)!=0;
+    return api.get<U>(id::storage,mate,vehicle,&b)!=0;
 }
 } // namespace arms

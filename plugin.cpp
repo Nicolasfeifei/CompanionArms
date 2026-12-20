@@ -51,9 +51,34 @@ struct Settings {
             && hands==b.hands && prefer==b.prefer && range==b.range;
     }
 };
+// Keep detected suppressors first. Shuffle the common unsuppressed choices
+// only when a transfer is actually needed, never while holding a weapon.
+static void shuffleFallback(Rack& rack,U seed) {
+    int front=0;
+    for(int i=0;i<rack.n;++i) {
+        auto& g=rack.guns[i];
+        if(g.carried || g.kind!=Kind::longGun || g.quiet) continue;
+        U group=api.get<U>(id::group,g.id);
+        if(group!=joaat("group_smg") && group!=joaat("group_rifle")
+           && group!=joaat("group_shotgun") && group!=joaat("group_repeater")) continue;
+        std::swap(rack.guns[front],rack.guns[i]);
+        seed^=seed<<13; seed^=seed>>17; seed^=seed<<5;
+        std::swap(rack.guns[front],rack.guns[seed%U(front+1)]);
+        ++front;
+    }
+}
 struct Session {
     Pair pair{};
-    Rack mate{};
+    Rack mate{},playerRack{};
+    Q nextProbe=0, nextHeld=0;
+    int beforeRequest=0;
+    bool changedCarry(Ped ped,const Rack& cache) {
+        for(int i=0;i<cache.n;++i) {
+            const auto& g=cache.guns[i];
+            if(g.kind==Kind::longGun && g.key.valid() && carries(ped,g.id)!=g.carried) return true;
+        }
+        return false;
+    }
     Gate gate{};
     Plan pending{};
     Q nextScan=0,nextParts=0,nextHand=0,deadline=0;
@@ -76,12 +101,14 @@ struct Session {
     void update(Q now,const Settings& cfg) {
         Rack self{},other{};
         Inventory tree;
-        nextScan=now+450;
+        nextScan=now+15000;
+        nextProbe=now+1200;
         if(!tree.snapshot(pair,self,other,cfg.prefer,now>=nextParts?nullptr:&mate)) {
             if(!bad) note("Inventory skipped: %s detail=%08X playerInv=%d mateInv=%d",tree.why,tree.detail,tree.playerInv,tree.inv);
             mate=other;
             refreshHandRack();
             bad=true;
+            nextScan=now+1800;
             synced=false;
             gate.last=-1;
             return;
@@ -90,6 +117,7 @@ struct Session {
         bad=false;
         if(now>=nextParts) nextParts=now+5000;
         mate=other;
+        playerRack=self;
         synced=true;
         int wanted=self.count(),have=other.count();
         bool change=seen!=wanted || carried!=have;
@@ -97,15 +125,16 @@ struct Session {
         seen=wanted;
         carried=have;
         if(pending.n) {
-            bool ok=true;
+            bool ok=have==beforeRequest+(pending.take?pending.n:-pending.n);
             for(int i=0;i<pending.n;++i) {
                 auto g=other.find(pending.move[i].id);
                 if(!g || !(g->key==pending.move[i].key) || g->carried!=pending.take) ok=false;
             }
-            if(!ok && now<deadline) return;
+            if(!ok && now<deadline) { nextScan=now+750; return; }
             pending={};
             if(!ok) {
                 gate.fail(now);
+                if(gate.failures<2) nextScan=gate.after;
                 note("Transfer unconfirmed; cooldown (failures=%d)",gate.failures);
                 return;
             }
@@ -113,7 +142,14 @@ struct Session {
             gate.failures=0;
             gate.after=now+900;
         }
-        if(!cfg.longs || !gate.ready(wanted,now) || wanted==have) return;
+        if(!cfg.longs) return;
+        bool ready=gate.ready(wanted,now);
+        if(wanted==have) return;
+        if(!ready) {
+            if(gate.failures<2) nextScan=std::max(now+400,gate.after);
+            return;
+        }
+        if(wanted>have && cfg.prefer) shuffleFallback(other,U(now)*2654435761u+0xa34f052d);
         Plan p=plan(wanted,other,cfg.prefer);
         if(p.shortage && (change || now>=nextShortage)) {
             note("Not enough eligible long guns; no items created");
@@ -132,14 +168,25 @@ struct Session {
             note("%s%s %08X suppressed=%d vehicle=%d mateInv=%d",cfg.observe?"Observe: ":"",p.take?"take":"stow",g.id,g.quiet,seated,tree.inv);
         }
         if(cfg.observe) { gate.after=now+5000; return; }
-        if(!submit(pair.mate,tree.inv,p)) {
-            gate.fail(now);
-            note("Storage request refused (failures=%d)",gate.failures);
-        } else {
-            pending=p;
-            deadline=now+3200;
-            gate.after=now+1800;
+        Ped vehicle=nearbyVehicle(pair);
+        if(!submit(pair.mate,tree.inv,p,vehicle)) {
+            note("Storage refused vehicleEntity=%d",vehicle.valid());
+            if(!p.take || !api.exists(equipGuid)) {
+                gate.fail(now);
+                if(gate.failures<2) nextScan=gate.after;
+                return;
+            }
+            // One owned GUID at a time. A void return is NOT success.
+            p.n=1;
+            bool draw=classify(held(pair.me))==Kind::longGun || gate.failures>0;
+            note("Try owned GUID item=%08X draw=%d",p.move[0].id,draw);
+            if(!carries(pair.mate,p.move[0].id)) tryOwnedGun(pair.mate,p.move[0].key,draw);
         }
+        beforeRequest=have;
+        pending=p;
+        deadline=now+3200;
+        nextScan=now+600;
+        gate.after=now+1800;
     }
     Q nextShortage=0;
     void tick(Q now,const Settings& cfg) {
@@ -158,9 +205,17 @@ struct Session {
             note("Vehicle=%d",seated);
             nextScan=now; nextHand=0; poseAt=0; lastHand=0; gate.last=-1;
         }
+        if(synced && now>=nextProbe && now<nextScan && !pending.n) {
+            nextProbe=now+1200;
+            if(changedCarry(pair.me,playerRack) || changedCarry(pair.mate,mate)) nextScan=now;
+        }
+        bool sample=now>=nextHeld || now>=nextScan;
+        U a=sample?held(pair.me):lastPlayer;
+        if(sample) nextHeld=now+200;
+        if(a!=lastPlayer && now>=stableAt) nextScan=now;
         if(now>=nextScan) update(now,cfg);
-        if(!cfg.hands || now<stableAt) return;
-        U a=held(pair.me), b=held(pair.mate);
+        if(!cfg.hands || now<stableAt) { lastPlayer=a; return; }
+        U b=held(pair.mate);
         Kind mine=classify(a), theirs=classify(b);
         bool changed=a!=lastPlayer;
         if(changed) {
@@ -213,7 +268,7 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.2 experimental / 1794606036");
+    note("CompanionArms 0.1.3 experimental / 1794606036");
     static Session s{};
     Settings cfg{};
     Q refresh=0;
