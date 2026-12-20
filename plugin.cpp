@@ -58,7 +58,16 @@ struct Session {
     Plan pending{};
     Q nextScan=0,nextParts=0,nextHand=0,deadline=0;
     int seen=-1,carried=-1;
-    U lastHand=0;
+    U lastHand=0, lastPlayer=0, prevMate=0;
+    bool seated=false;
+    Q poseAt=0,stableAt=0;
+    void refreshHandRack() {
+        for(int i=0;i<mate.n;++i) mate.guns[i].carried=carries(pair.mate,mate.guns[i].id);
+        for(U id:fallbackIds) {
+            if(mate.n>=maxGuns || mate.find(id) || !carries(pair.mate,id)) continue;
+            mate.guns[mate.n++]={id,{},classify(id),true,false};
+        }
+    }
     bool synced=false,bad=false;
     void reset() {
         if(pair.who>=0) note("Paused: pair unavailable or settings changed");
@@ -69,7 +78,9 @@ struct Session {
         Inventory tree;
         nextScan=now+450;
         if(!tree.snapshot(pair,self,other,cfg.prefer,now>=nextParts?nullptr:&mate)) {
-            if(!bad) note("Rack unavailable or ambiguous; skipping transfers");
+            if(!bad) note("Inventory skipped: %s detail=%08X inv=%d; hands independent",tree.why,tree.detail,tree.inv);
+            mate=other;
+            refreshHandRack();
             bad=true;
             synced=false;
             gate.last=-1;
@@ -101,7 +112,7 @@ struct Session {
             gate.failures=0;
             gate.after=now+900;
         }
-        if(!cfg.longs || !gate.ready(wanted,now) || wanted==have) return;
+        if(seated || !cfg.longs || !gate.ready(wanted,now) || wanted==have) return;
         Plan p=plan(wanted,other,cfg.prefer);
         if(p.shortage && (change || now>=nextShortage)) {
             note("Not enough eligible long guns; no items created");
@@ -132,26 +143,59 @@ struct Session {
         if(!(pair==live)) {
             reset(); pair=live;
             note("Partner: %s",pair.who?"Jason":"Lucia");
-            nextScan=now+450;
+            nextScan=now;
+            stableAt=now+200;
             return;
         }
+        bool inCar=ridingIn(pair.me) || ridingIn(pair.mate);
+        if(seated!=inCar) {
+            seated=inCar;
+            note("Vehicle=%d",seated);
+            nextScan=now; nextHand=0; poseAt=0; lastHand=0; gate.last=-1;
+        }
         if(now>=nextScan) update(now,cfg);
-        if(!cfg.hands || now<nextHand) return;
+        if(!cfg.hands || now<stableAt) return;
         U a=held(pair.me), b=held(pair.mate);
         Kind mine=classify(a), theirs=classify(b);
-        // Even if the inventory cannot be read, a visibly drawn sidearm can be holstered.
-        if(mine!=Kind::other && (!synced || pending.n)) {
-            if(theirs==Kind::other || theirs==mine) return;
-            mine=Kind::other; // never leave a mismatched firearm out during a transfer
+        bool changed=a!=lastPlayer;
+        if(changed) {
+            note("Player=%08X partner=%08X vehicle=%d",a,b,seated);
+            lastPlayer=a; lastHand=0; nextHand=0;
+            if(mine!=Kind::other) refreshHandRack();
         }
+        if(poseAt && (mine!=Kind::other || seated)) poseAt=0;
+        if(poseAt && now>=poseAt) {
+            poseAt=0;
+            if(!cfg.observe && (b==emptyHand || !b) && api.exists(clearSecondary)
+               && api.exists(shooting) && !api.get<U>(shooting,pair.mate)
+               && api.get<Ped>(id::secondary)==pair.mate && api.get<Ped>(id::player)==pair.me) {
+                api.get<U>(clearSecondary,pair.mate);
+                note("Released secondary pose after holster");
+            }
+        }
+        bool redrawn=prevMate!=b && theirs!=Kind::other;
+        prevMate=b;
+        if(now<nextHand && !redrawn) return;
         U target=hand(mine,theirs,b,mate,cfg.prefer);
+        // Mirror a specific model change when both own and carry that gun.
+        // On initial draw, preserve the installed suppressor preference.
+        if(mine!=Kind::other && carries(pair.mate,a)
+           && (!target || !synced || (changed && mine==theirs))) {
+            auto preferred=mate.find(target?target:b);
+            auto exact=mate.find(a);
+            if(!cfg.prefer || !preferred || !preferred->quiet || (exact && exact->quiet))
+                target=a==b?0:a;
+        }
         if(!target) { lastHand=0; return; }
         if(target!=emptyHand && !carries(pair.mate,target)) return;
-        if(lastHand!=target) note("%shand -> %08X",cfg.observe?"Observe: ":"",target);
+        bool force=target!=emptyHand || lastHand==emptyHand;
+        note("%shand -> %08X force=%d vehicle=%d",cfg.observe?"Observe: ":"",target,force,seated);
         lastHand=target;
-        nextHand=now+(target==emptyHand?240:500);
-        if(!cfg.observe && api.get<Ped>(id::player)==pair.me && api.get<Ped>(id::secondary)==pair.mate)
-            api.get<U>(id::equip,pair.mate,target,1,0,0,0,0);
+        nextHand=now+(target==emptyHand?900:650);
+        if(!cfg.observe && api.get<Ped>(id::player)==pair.me && api.get<Ped>(id::secondary)==pair.mate) {
+            api.get<U>(id::equip,pair.mate,target,int(force),0,0,0,0);
+            if(target==emptyHand && !seated && mine==Kind::other) poseAt=now+650;
+        }
     }
 };
 static bool compatible() {
@@ -164,7 +208,7 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.0 experimental / 1794606036");
+    note("CompanionArms 0.1.1 experimental / 1794606036");
     static Session s{};
     Settings cfg{};
     Q refresh=0;

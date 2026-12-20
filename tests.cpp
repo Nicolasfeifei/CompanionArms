@@ -7,6 +7,7 @@ using namespace arms;
 
 namespace fake {
 Q native, args[16], result[2];
+int poses=0;
 int argc=0, transfers=0, draws=0, leadIndex=0;
 bool refuse=false, delay=false, loading=false, stranger=false, broken=false, riding=false;
 Ped heroes[2]={{5,101},{6,102}};
@@ -52,6 +53,7 @@ Q* call() {
         assert(false); return -1;
     };
     switch(native) {
+        case clearSecondary: assert(!riding && ped()!=leadIndex); ++poses; break;
         case id::loading: result[0]=loading; break;
         case id::player: ent(heroes[leadIndex]); break;
         case id::secondary: ent(stranger?Ped{}:heroes[1-leadIndex]); break;
@@ -71,7 +73,7 @@ Q* call() {
             break;
         }
         case id::group: result[0]=args[0]<3?joaat("group_rifle"):joaat("group_pistol"); break;
-        case id::carrying: assert(args[2]<256); result[0]=on[ped()][args[2]]; break;
+        case id::carrying: result[0]=args[2]<256 && on[ped()][args[2]]; break;
         case id::held: assert(argc==5); *reinterpret_cast<Q*>(args[2])=hands[ped()]; result[0]=1; break;
         case id::equip:
             assert(argc==8 && ped()!=leadIndex);
@@ -101,6 +103,7 @@ Q* call() {
 }
 int main() {
     using namespace fake;
+    api.exists=[](Q)->BOOL{return TRUE;};
     api.init=init; api.push=push; api.call=call;
     setup();
     Rack r{};
@@ -122,6 +125,7 @@ int main() {
     assert(hands[1]==emptyHand && !transfers);
     tick(20);
     assert(transfers==1 && on[1][2] && !on[1][1] && !s.pending.n);
+    assert(poses==1);
     hands[0]=1;
     tick(8); assert(hands[1]==2);
     hands[0]=3;
@@ -154,5 +158,15 @@ int main() {
     cfg.longs=true; tick(40); assert(transfers==10 && !on[0][1] && !on[0][2]);
     cfg.prefer=false; s.reset(); on[1][1]=true;
     tick(30); assert(on[0][1] && !on[0][2]);
+    riding=true; broken=true; cfg.prefer=false;
+    int before=transfers, base=poses;
+    leadIndex=0; hands[0]=emptyHand; hands[1]=4;
+    tick(12); assert(hands[1]==emptyHand);
+    hands[0]=3; tick(8); assert(hands[1]==3);
+    hands[0]=4; tick(8); assert(hands[1]==4);
+    hands[1]=emptyHand; leadIndex=1;
+    tick(12); assert(hands[0]==emptyHand);
+    assert(transfers==before && poses==base);
+    std::puts("PASS: seated role switch, holster, same-class switch with broken inventory, no seated pose clears");
     std::puts("PASS: ViceHook simulation, both protagonists, 0/1/2, suppressors, hand sync, guards and bounded retries");
 }

@@ -78,9 +78,24 @@ inline Ped lead(U name) {
 }
 inline bool available(Ped p) {
     return p.valid() && api.get<U>(id::exists,p) && !api.get<U>(id::dead,p)
-        && !api.get<U>(id::vehicle,p,1,0,0) && !api.get<U>(id::ragdoll,p)
+        && !api.get<U>(id::ragdoll,p)
         && !api.get<U>(id::swim,p) && !api.get<U>(id::climb,p);
 }
+inline bool ridingIn(Ped p) { return api.get<U>(id::vehicle,p,1,0,0)!=0; }
+constexpr Q clearSecondary=0x06DF28F8E8931309;
+constexpr Q shooting=0x32F80E5ECB9E97D7;
+// Kerosene weapon catalog, categories 0-7. Only used for read-only carry checks.
+constexpr U fallbackIds[]={
+    0x63701876,0x29EB8AE0,0x362C337E,0xB46F4EFE,0x5875B5DC,0x58A6DAA2,
+    0x9FCAD864,0xA0F6D6A7,0x63900E61,0xB0942FB7,0x796A1F2A,0xA96D4140,
+    0x40C2BFB8,0x78F78BAD,0x5EA6E528,0x3B209582,0x42A2194A,0x9B877501,
+    0xEDDA1BF8,0x241C85A2,0x817F229B,0xD20C3144,0x298D4E30,0x1CDD313E,
+    0x01B42DD9,0x5DD5E66D,0xB371B958,0xE685E32F,0xACBF3E81,0xCF339C0D,
+    0x77080F3E,0x5694B416,0x73C0E6BD,0xF238661C,0x2E40179C,0xA4C51AAE,
+    0x218CBD7D,0x8A47693C,0x62315124,0x6EE185AC,0xDD26FA33,0x3A7F4DE1,
+    0xF6A49C8C,0xF6F083A9,0x2F824957,0x13A8DC79,0x3DB03763,0xC4E9D4ED,
+    0xD1882243,0xF2FB85F4
+};
 struct Pair {
     Ped me{}, mate{};
     int who=-1;

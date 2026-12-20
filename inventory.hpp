@@ -33,6 +33,8 @@ struct alignas(16) Record {
 };
 struct Inventory {
     int inv=-1;
+    const char* why="inventory";
+    U detail=0;
     int budget=0;
     bool read(Guid key,Record& r) {
         alignas(16) Guid g[2]={key,{}};
@@ -58,7 +60,7 @@ struct Inventory {
         if(from.children()>512) return false;
         for(U i=0;i<from.children();++i) {
             Record x;
-            if(!child(from,i,x)) return false;
+            if(!child(from,i,x)) continue;
             if(x.item()==item && (!slot || slot==x.slot())) { result=x; return true; }
         }
         return false;
@@ -75,9 +77,13 @@ struct Inventory {
     }
     bool scan(const Record& root,Ped ped,int who,Rack& rack,bool parts,const Rack* cache) {
         Record owner,locker;
-        if(!select(root,0x4F31C2D3,slots[who],owner)
-           || !select(owner,0x7A2BBA25,0,locker) || locker.children()>512) return false;
+        detail=slots[who];
+        why="owner";
+        if(!select(root,0x4F31C2D3,slots[who],owner)) return false;
+        why="locker";
+        if(!select(owner,0x7A2BBA25,0,locker) || locker.children()>512) return false;
         for(U i=0;i<locker.children();++i) {
+            why="weapon record";
             Record w;
             if(!child(locker,i,w)) return false;
             if(w.slot()!=0x7A78C04D) continue; // exclude inaccessible, thrown and special slots
@@ -87,18 +93,23 @@ struct Inventory {
             if(parts) {
                 auto old=cache?cache->find(gun.id):nullptr;
                 if(old && old->key==gun.key) gun.quiet=old->quiet;
-                else if(!fitted(w,0,gun.quiet)) return false;
+                else if(!fitted(w,0,gun.quiet)) gun.quiet=false;
             }
-            if(!rack.add(gun)) return false;
+            if(k==Kind::pistol && rack.find(gun.id)) continue;
+            if(!rack.add(gun)) { why="duplicate or invalid gun"; detail=gun.id; return false; }
         }
+        why="unexpected carry count";
         return rack.count()<=2;
     }
     bool snapshot(const Pair& pair,Rack& self,Rack& other,bool prefer,const Rack* cache) {
         inv=api.get<int>(id::inventory,pair.me);
         budget=4096;
         Record r;
-        if(inv<0 || !root(r) || !scan(r,pair.me,pair.who,self,false,nullptr)
-           || !scan(r,pair.mate,1-pair.who,other,prefer,cache)) return false;
+        why="inventory root";
+        if(inv<0 || !root(r)) return false;
+        if(!scan(r,pair.mate,1-pair.who,other,prefer,cache)
+           || !scan(r,pair.me,pair.who,self,false,nullptr)) return false;
+        why="carry mismatch";
         // If a gun is demonstrably carried but the matching character branch
         // has no entry for it, don't let an incomplete snapshot turn into a zero.
         for(int i=0;i<other.n;++i) {
@@ -117,6 +128,7 @@ struct Inventory {
             auto gun=rack.find(h);
             return gun && gun->carried;
         };
+        why="held weapon mismatch";
         if(!consistent(pair.me,self) || !consistent(pair.mate,other)) return false;
         return true;
     }

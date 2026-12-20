@@ -10,8 +10,8 @@ try {
     & g++ @flags -shared plugin.cpp -o build/CompanionArms.asi
     if ($LASTEXITCODE) { throw 'Plugin did not compile' }
     Copy-Item -LiteralPath CompanionArms.ini,README.md,THIRD_PARTY.md -Destination build -Force
-    Compress-Archive -LiteralPath build/CompanionArms.asi,build/CompanionArms.ini,build/README.md,build/THIRD_PARTY.md -DestinationPath build/CompanionArms-0.1.0-win64.zip -Force
-    Get-FileHash -LiteralPath build/CompanionArms.asi,build/CompanionArms-0.1.0-win64.zip
+    Compress-Archive -LiteralPath build/CompanionArms.asi,build/CompanionArms.ini,build/README.md,build/THIRD_PARTY.md -DestinationPath build/CompanionArms-0.1.1-win64.zip -Force
+    Get-FileHash -LiteralPath build/CompanionArms.asi,build/CompanionArms-0.1.1-win64.zip
 } finally {
     Pop-Location
 }
