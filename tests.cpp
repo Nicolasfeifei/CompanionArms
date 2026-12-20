@@ -8,8 +8,7 @@ using namespace arms;
 namespace fake {
 Q native, args[16], result[2];
 int poses=0;
-int guidRequests=0, scans=0;
-bool acceptGuid=false,inventoryAvailable=false;
+int scans=0;
 int invIds[]={-1073741821,-1073741822};
 int argc=0, transfers=0, draws=0, leadIndex=0;
 bool refuse=false, delay=false, loading=false, stranger=false, broken=false, riding=false;
@@ -33,7 +32,46 @@ void node(int key,int parent,U item,U slot=0,bool fitted=false) {
         std::memcpy(db[parent].data+56,&n,4);
     }
 }
+alignas(16) unsigned char actor[256],bag[512],mapData[128],item[128],definition[32];
+Q manager=12345;
+U selected=0;
+bool wrongOwner=false;
+template<class T> void put(unsigned char* b,int off,T x) { std::memcpy(b+off,&x,sizeof x); }
+void transaction(Q w,U* receipt,Q obj,bool take) {
+    assert(w==Q(bag)+0x190 && obj==Q(item) && selected>=1 && selected<=2);
+    assert(on[1-leadIndex][selected]!=take);
+    ++transfers;
+    *receipt=123;
+    if(!refuse && !delay) on[1-leadIndex][selected]=take;
+}
 void setup() {
+    engine.managerAddress=Q(&manager);
+    engine.resolve=[](const Ped* who) -> Q {
+        assert(*who==heroes[1-leadIndex]);
+        return Q(actor);
+    };
+    engine.byPed=[](U i)->Q { assert(i==111); return Q(bag); };
+    engine.byId=[](Q m,int inv)->Q {
+        assert(m==manager && inv==invIds[1-leadIndex]);
+        return Q(bag);
+    };
+    engine.find=[](U size,Q table,const Guid* key)->Q {
+        assert(size==32 && table==456);
+        auto& rec=db.at(int(key->lo>>32));
+        assert(rec.parent().lo==Q(6-leadIndex));
+        selected=rec.item();
+        put(item,32,*key); put(item,56,Q(definition)); put(definition,8,selected);
+        put(item,64,U(0x7A78C04D)); put(item,88,invIds[wrongOwner?leadIndex:1-leadIndex]);
+        return Q(item);
+    };
+    engine.weaponSlot=[](U x)->unsigned char { return x==0x7A78C04D; };
+    engine.take=[](Q w,U* r,Q obj,Q mode,U reason) {
+        assert(mode==0x100000001ull && reason==0x7F13EB4A);
+        transaction(w,r,obj,true);
+    };
+    engine.stow=[](Q w,U* r,Q obj){transaction(w,r,obj,false);};
+    put(actor,156,U(111)); put(bag,0x198,Q(bag)); put(bag,16,Q(mapData));
+    put(mapData,96,U(32)); put(mapData,104,Q(456));
     db.clear(); children.clear();
     node(1,0,1); node(2,1,0x350BCC77,0x3DABBFA7);
     for(int i:{0,1}) {
@@ -65,17 +103,6 @@ Q* call() {
         case id::vehicle: result[0]=riding; break;
         case id::exists: case id::valid: result[0]=1; break;
         case id::inventory: ++scans; result[0]=U(invIds[ped()]); break;
-        case inventoryEquip: {
-            int mate=1-leadIndex;
-            assert(argc==4 && args[0]==U(invIds[mate]) && args[3]==0);
-            auto g=*reinterpret_cast<Guid*>(args[1]);
-            auto& record=db.at(int(g.lo));
-            assert(record.parent().lo==Q(5+mate) && record.item()<=2);
-            ++guidRequests;
-            if(acceptGuid) on[mate][record.item()]=args[2]!=0;
-            result[0]=1; // even a positive result must be verified
-            break;
-        }
         case id::find: *reinterpret_cast<Guid*>(args[4])=Guid{2,0}; result[0]=1; break;
         case id::read: case id::child: {
             assert((args[0]==U(invIds[0]) || args[0]==U(invIds[1])) && argc==4);
@@ -94,23 +121,6 @@ Q* call() {
             assert(argc==8 && ped()!=leadIndex);
             assert(args[2]==emptyHand || on[ped()][args[2]]);
             hands[ped()]=U(args[2]); draws++; break;
-        case id::storage: {
-            assert(argc==5 && ped()!=leadIndex && !args[2] && !args[3]);
-            auto b=reinterpret_cast<Batch*>(args[4]);
-            assert(b->stride==8 && b->flag==1 && b->size==b->capacity && b->size<=2);
-            ++transfers;
-            for(U i=0;i<b->size;++i) {
-                auto e=b->items[i];
-                assert(e->inv==invIds[ped()] && !e->draw && (e->direction==1 || e->direction==2));
-                Q k; std::memcpy(&k,e->guid,8);
-                assert(db.at(int(k)).parent().lo==Q(5+ped()));
-                U w=db.at(int(k)).item();
-                assert(w<=2 && on[ped()][w]==(e->direction==1));
-                if(!refuse && !delay) on[ped()][w]=e->direction==2;
-            }
-            result[0]=!refuse;
-            break;
-        }
         default: break;
     }
     return result;
@@ -118,7 +128,7 @@ Q* call() {
 }
 int main() {
     using namespace fake;
-    api.exists=[](Q n)->BOOL{return n!=inventoryEquip || inventoryAvailable;};
+    api.exists=[](Q)->BOOL{return TRUE;};
     api.init=init; api.push=push; api.call=call;
     setup();
     Rack r{};
@@ -156,23 +166,23 @@ int main() {
     on[0][1]=false;
     tick(30); assert(!on[1][1] && !on[1][2] && transfers==4);
     leadIndex=1; on[1][1]=on[1][2]=true;
-    tick(30); assert(on[0][1] && on[0][2] && transfers==5);
+    tick(30); assert(on[0][1] && on[0][2] && transfers==6);
     on[1][1]=on[1][2]=false;
     loading=true; tick(20); loading=false;
     stranger=true; tick(20); stranger=false;
-    assert(transfers==5); // loading and unknown partner remain blocked
+    assert(transfers==6); // loading and unknown partner remain blocked
     broken=true; tick(20); broken=false;
-    assert(transfers==5);
+    assert(transfers==6);
     cfg.observe=true; hands[0]=3;
-    tick(60); assert(hands[0]==3 && transfers==5);
+    tick(60); assert(hands[0]==3 && transfers==6);
     cfg.observe=false; s.reset(); refuse=true;
-    tick(190); assert(transfers==7 && on[0][1] && on[0][2]);
+    tick(190); assert(transfers==8 && on[0][1] && on[0][2]);
     s.reset(); refuse=false; delay=true;
-    tick(35); assert(transfers==8 && s.pending.n==2);
-    tick(180); assert(transfers==9 && !s.pending.n);
+    tick(35); assert(transfers==9 && s.pending.n==1);
+    tick(180); assert(transfers==10 && !s.pending.n);
     delay=false; s.reset(); cfg.longs=false;
-    tick(30); assert(transfers==9);
-    cfg.longs=true; s.reset(); tick(40); assert(transfers==10 && !on[0][1] && !on[0][2]);
+    tick(30); assert(transfers==10);
+    cfg.longs=true; s.reset(); tick(40); assert(transfers==12 && !on[0][1] && !on[0][2]);
     cfg.prefer=false; s.reset(); on[1][1]=true;
     tick(30); assert(on[0][1] && !on[0][2]);
     riding=true; broken=true; cfg.prefer=false;
@@ -194,7 +204,7 @@ int main() {
     on[1][2]=true;
     tick(30); assert(on[0][1] && on[0][2] && transfers==before+2);
     on[1][1]=on[1][2]=false;
-    tick(30); assert(!on[0][1] && !on[0][2] && transfers==before+3);
+    tick(30); assert(!on[0][1] && !on[0][2] && transfers==before+4);
     assert(hands[0]==emptyHand && hands[1]==emptyHand);
     Rack sample{};
     for(U i=1;i<=3;++i) sample.add({i,{i,0},i==3?Kind::pistol:Kind::longGun,false,false});
@@ -209,20 +219,20 @@ int main() {
     std::puts("PASS: random rifle fallback without suppressor information");
     int prior=scans;
     tick(100); assert(scans-prior<=2);
-    refuse=true; acceptGuid=true; inventoryAvailable=true;
+    int prev=transfers;
     on[1][1]=on[1][2]=true;
-    tick(60); assert(on[0][1] && on[0][2] && guidRequests==2 && !s.pending.n);
+    tick(60); assert(on[0][1] && on[0][2] && transfers==prev+2 && !s.pending.n);
     on[1][1]=on[1][2]=false;
-    tick(65); assert(!on[0][1] && !on[0][2] && guidRequests==4);
-    acceptGuid=false; s.reset(); on[1][1]=true;
+    tick(65); assert(!on[0][1] && !on[0][2] && transfers==prev+4);
+    wrongOwner=true; s.reset(); on[1][1]=true;
     hands[1]=1; hands[0]=3;
     int startDraws=draws;
-    tick(230); assert(guidRequests==5 && s.gate.failures==2 && !s.pending.n);
+    tick(230); assert(transfers==prev+4 && s.gate.failures==2 && !s.pending.n);
     assert(draws==startDraws && hands[0]==3);
     hands[1]=emptyHand; tick(30);
     assert(draws==startDraws && hands[0]==3);
-    std::puts("PASS: no holster loop against AI pistol, no new weapons, direct inventory GUID on/off");
-    std::puts("PASS: idle scan budget, refused storage, per-owner GUID equipment and verification");
+    std::puts("PASS: no holster loop against AI pistol, no new weapons, foreign owner rejected");
+    std::puts("PASS: idle scan budget, refused carry, per-owner GUID equipment and verification");
     std::puts("PASS: signed inventory handles, owner isolation, seated 0->1->2->0, invalid -1");
     std::puts("PASS: seated role switch, pistol autonomy with broken inventory, no seated pose clears");
     std::puts("PASS: ViceHook simulation, both protagonists, 0/1/2, suppressors, hand sync, guards and bounded retries");

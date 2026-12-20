@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cwchar>
-#include "inventory.hpp"
+#include "carry.hpp"
 
 namespace arms {
 static HMODULE module;
@@ -145,11 +145,11 @@ struct Session {
                 note("Transfer unconfirmed; cooldown (failures=%d)",gate.failures);
                 return;
             }
-            note("Transfer confirmed, partner=%d",have);
+            note("Carry verified, partner=%d",have);
             gate.failures=0;
             gate.after=now+900;
         }
-        if(!cfg.longs) return;
+        if(!cfg.longs || !engine.resolve) return;
         bool ready=gate.ready(wanted,now);
         if(wanted==have) return;
         if(!ready) {
@@ -163,7 +163,7 @@ struct Session {
             nextShortage=now+60000;
         }
         if(!p.n) return;
-        if(api.exists(inventoryEquip) && !gate.failures) p.n=1; // wait for actual carry count before requesting another
+        p.n=1; // wait for actual carry count before requesting another
         // No yield between snapshot and submission. Never touch the controlled ped.
         if(!(api.get<Ped>(id::player)==pair.me) || !(api.get<Ped>(id::secondary)==pair.mate)
            || api.get<int>(id::inventory,pair.mate)!=tree.inv
@@ -177,15 +177,15 @@ struct Session {
         }
         if(cfg.observe) { gate.after=now+5000; return; }
         auto& gun=p.move[0];
-        if(api.exists(inventoryEquip) && !gate.failures) {
-            int result=setInventoryEquipped(tree.inv,gun.key,p.take);
-            note("Inventory equip item=%08X on=%d result=%d",gun.id,p.take,result);
-        } else if(!submit(pair.mate,tree.inv,p,nearbyVehicle(pair))) {
+        U receipt=0;
+        if(tree.inv==tree.playerInv) { note("Cannot isolate inventories"); return; }
+        if(auto why=engine.request(pair.mate,tree.inv,gun,p.take,receipt)) {
+            note("Carry skipped: %s",why);
             gate.fail(now);
-            note("Storage refused; no copies will be created");
             if(gate.failures<2) nextScan=gate.after;
             return;
         }
+        note("Carry request item=%08X receipt=%08X previous=%d",gun.id,receipt,have);
         beforeRequest=have;
         pending=p;
         deadline=now+3200;
@@ -276,7 +276,9 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.4 experimental / 1794606036 original weapons only");
+    note("CompanionArms 0.1.5 experimental / 1794606036 original weapons only");
+    if(engine.open()) note("Carry engine ready");
+    else note("Carry engine unavailable at %08X; hand sync only",engine.mismatch);
     static Session s{};
     Settings cfg{};
     Q refresh=0;

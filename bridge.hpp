@@ -66,9 +66,9 @@ constexpr Q player=0x6471F11FF69D8A77, secondary=0xDA47D31E9BE29968,
     find=0xE7A37576779202C1, read=0x3B546F7668FF1710, child=0xD4C7C4BB3265B7A0,
     valid=0xA30CCB4C6C838EE9, group=0xAE6600DA1235EB35,
     carrying=0x2BD74AAD0D65E791, held=0x465FE2ABC5781BB4,
-    equip=0xAB6883F352096D4D, storage=0xFC28595CA0088AF6;
+    equip=0xAB6883F352096D4D;
 constexpr Q required[]={player,secondary,character,ped,exists,dead,vehicle,ragdoll,swim,climb,
-    coords,switching,loading,scene,black,inventory,find,read,child,valid,group,carrying,held,equip,storage};
+    coords,switching,loading,scene,black,inventory,find,read,child,valid,group,carrying,held,equip};
 }
 constexpr U jason=0x072B3FF4, lucia=0xD058819F;
 constexpr U slots[]={0xD07C7F8D,0xDEA71BFA}; // Jason, Lucia
@@ -134,62 +134,5 @@ inline Kind classify(U w) {
             return Kind::longGun;
         default: return Kind::other;
     }
-}
-// Binary layout of the game's storage request, build 1794606036.
-struct Transfer {
-    Q reserved;
-    int inv;
-    unsigned char guid[16];
-    int direction;
-    unsigned char draw,padding[15];
-};
-struct Batch {
-    Q reserved;
-    U size,capacity,stride,flag;
-    Q padding[2];
-    Transfer* items[16];
-    Transfer pool[16];
-    void prepare(int inv,const Plan& p) {
-        *this={};
-        stride=sizeof(void*); flag=1;
-        for(int i=0;i<p.n;++i) {
-            auto& e=pool[i];
-            e.inv=inv;
-            std::memcpy(e.guid,&p.move[i].key,16);
-            e.direction=p.take?2:1;
-            items[i]=&e;
-        }
-        size=capacity=p.n;
-    }
-};
-static_assert(sizeof(Transfer)==48 && offsetof(Transfer,guid)==12 && offsetof(Transfer,direction)==28
-    && offsetof(Transfer,draw)==32 && offsetof(Batch,items)==40 && offsetof(Batch,pool)==168);
-constexpr Q inventoryEquip=0x7AD89F2F8CBCEE1D, currentVehicle=0xE5D157829F6B52FE,
-            lastVehicle=0xF4F4E615D069188D;
-inline Ped nearbyVehicle(const Pair& pair) {
-    Ped v{};
-    if(ridingIn(pair.mate) && api.exists(currentVehicle))
-        v=api.get<Ped>(currentVehicle,pair.mate,0);
-    else if(api.exists(lastVehicle)) v=api.get<Ped>(lastVehicle);
-    if(!v.valid() || !api.get<U>(id::exists,v)) return {};
-    Vec pos=api.get<Vec>(id::coords,v,1);
-    for(auto p:{pair.me,pair.mate}) {
-        Vec a=api.get<Vec>(id::coords,p,1);
-        float x=a.x-pos.x,y=a.y-pos.y,z=a.z-pos.z;
-        if(!(x*x+y*y+z*z<144)) return {};
-    }
-    return v;
-}
-inline int setInventoryEquipped(int inv,Guid guid,bool enabled) {
-    alignas(16) Guid key[2]={guid,{}};
-    return api.get<int>(inventoryEquip,inv,key,int(enabled),0u);
-}
-inline bool submit(Ped mate,int inv,const Plan& plan,Ped vehicle) {
-    // The game can consume the list asynchronously. Never use a stack pointer.
-    static Batch pending[16]{};
-    static U next=0;
-    auto& b=pending[next++%16];
-    b.prepare(inv,plan);
-    return api.get<U>(id::storage,mate,vehicle,&b)!=0;
 }
 } // namespace arms
