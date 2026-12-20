@@ -9,7 +9,7 @@ namespace fake {
 Q native, args[16], result[2];
 int poses=0;
 int guidRequests=0, scans=0;
-bool acceptGuid=false;
+bool acceptGuid=false,inventoryAvailable=false;
 int invIds[]={-1073741821,-1073741822};
 int argc=0, transfers=0, draws=0, leadIndex=0;
 bool refuse=false, delay=false, loading=false, stranger=false, broken=false, riding=false;
@@ -65,13 +65,15 @@ Q* call() {
         case id::vehicle: result[0]=riding; break;
         case id::exists: case id::valid: result[0]=1; break;
         case id::inventory: ++scans; result[0]=U(invIds[ped()]); break;
-        case equipGuid: {
-            assert(argc==8 && ped()!=leadIndex);
-            auto g=*reinterpret_cast<Guid*>(args[2]);
+        case inventoryEquip: {
+            int mate=1-leadIndex;
+            assert(argc==4 && args[0]==U(invIds[mate]) && args[3]==0);
+            auto g=*reinterpret_cast<Guid*>(args[1]);
             auto& record=db.at(int(g.lo));
-            assert(record.parent().lo==Q(5+ped()));
+            assert(record.parent().lo==Q(5+mate) && record.item()<=2);
             ++guidRequests;
-            if(acceptGuid) on[ped()][record.item()]=true;
+            if(acceptGuid) on[mate][record.item()]=args[2]!=0;
+            result[0]=1; // even a positive result must be verified
             break;
         }
         case id::find: *reinterpret_cast<Guid*>(args[4])=Guid{2,0}; result[0]=1; break;
@@ -116,7 +118,7 @@ Q* call() {
 }
 int main() {
     using namespace fake;
-    api.exists=[](Q)->BOOL{return TRUE;};
+    api.exists=[](Q n)->BOOL{return n!=inventoryEquip || inventoryAvailable;};
     api.init=init; api.push=push; api.call=call;
     setup();
     Rack r{};
@@ -126,7 +128,8 @@ int main() {
     assert(plan(2,r,true).shortage && !plan(2,r,true).n);
     assert(!plan(3,r,true).n);
     assert(!hand(Kind::pistol,Kind::other,emptyHand,r,true));
-    assert(hand(Kind::other,Kind::pistol,4,r,true)==emptyHand);
+    assert(!hand(Kind::other,Kind::pistol,4,r,true));
+    assert(!hand(Kind::longGun,Kind::pistol,4,r,true));
     assert(joaat("player_jason")==jason && joaat("player_lucia")==lucia);
     Settings cfg{};
     Session s{};
@@ -135,14 +138,15 @@ int main() {
     on[0][1]=true;
     hands[1]=3;
     tick(3);
-    assert(hands[1]==emptyHand && !transfers);
+    assert(hands[1]==3 && !transfers && !draws);
     tick(20);
     assert(transfers==1 && on[1][2] && !on[1][1] && !s.pending.n);
-    assert(poses==1);
+    assert(poses==0 && hands[1]==3);
+    hands[1]=emptyHand;
     hands[0]=1;
     tick(8); assert(hands[1]==2);
     hands[0]=3;
-    tick(8); assert(hands[1]==4);
+    tick(8); assert(hands[1]==2);
     hands[0]=emptyHand;
     tick(8); assert(hands[1]==emptyHand && on[1][2]);
     on[0][2]=true;
@@ -174,11 +178,12 @@ int main() {
     riding=true; broken=true; cfg.prefer=false;
     int before=transfers, base=poses;
     leadIndex=0; hands[0]=emptyHand; hands[1]=4;
-    tick(12); assert(hands[1]==emptyHand);
-    hands[0]=3; tick(8); assert(hands[1]==3);
+    tick(12); assert(hands[1]==4);
+    hands[0]=3; tick(8); assert(hands[1]==4);
     hands[0]=4; tick(8); assert(hands[1]==4);
     hands[1]=emptyHand; leadIndex=1;
-    tick(12); assert(hands[0]==emptyHand);
+    tick(12); assert(hands[0]==4);
+    hands[0]=emptyHand;
     assert(transfers==before && poses==base);
     broken=false; s.reset(); cfg.prefer=true;
     on[0][1]=on[0][2]=false; on[1][1]=true; on[1][2]=false;
@@ -204,13 +209,21 @@ int main() {
     std::puts("PASS: random rifle fallback without suppressor information");
     int prior=scans;
     tick(100); assert(scans-prior<=2);
-    refuse=true; acceptGuid=true;
+    refuse=true; acceptGuid=true; inventoryAvailable=true;
     on[1][1]=on[1][2]=true;
     tick(60); assert(on[0][1] && on[0][2] && guidRequests==2 && !s.pending.n);
-    acceptGuid=false; s.reset(); on[0][1]=on[0][2]=false;
-    tick(230); assert(guidRequests==4 && s.gate.failures==2 && !s.pending.n);
-    std::puts("PASS: idle scan budget, refused storage, per-owner GUID fallback and verification");
+    on[1][1]=on[1][2]=false;
+    tick(65); assert(!on[0][1] && !on[0][2] && guidRequests==4);
+    acceptGuid=false; s.reset(); on[1][1]=true;
+    hands[1]=1; hands[0]=3;
+    int startDraws=draws;
+    tick(230); assert(guidRequests==5 && s.gate.failures==2 && !s.pending.n);
+    assert(draws==startDraws && hands[0]==3);
+    hands[1]=emptyHand; tick(30);
+    assert(draws==startDraws && hands[0]==3);
+    std::puts("PASS: no holster loop against AI pistol, no new weapons, direct inventory GUID on/off");
+    std::puts("PASS: idle scan budget, refused storage, per-owner GUID equipment and verification");
     std::puts("PASS: signed inventory handles, owner isolation, seated 0->1->2->0, invalid -1");
-    std::puts("PASS: seated role switch, holster, same-class switch with broken inventory, no seated pose clears");
+    std::puts("PASS: seated role switch, pistol autonomy with broken inventory, no seated pose clears");
     std::puts("PASS: ViceHook simulation, both protagonists, 0/1/2, suppressors, hand sync, guards and bounded retries");
 }

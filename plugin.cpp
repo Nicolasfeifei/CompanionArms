@@ -131,6 +131,13 @@ struct Session {
                 if(!g || !(g->key==pending.move[i].key) || g->carried!=pending.take) ok=false;
             }
             if(!ok && now<deadline) { nextScan=now+750; return; }
+            if(!ok) {
+                Record item;
+                if(tree.read(pending.move[0].key,item))
+                    note("Unconfirmed item=%08X equipFlag=%d carried=%d count=%d expected=%d",
+                         item.item(),int(item.data[40]),int(carries(pair.mate,item.item())),
+                         have,beforeRequest+(pending.take?pending.n:-pending.n));
+            }
             pending={};
             if(!ok) {
                 gate.fail(now);
@@ -156,6 +163,7 @@ struct Session {
             nextShortage=now+60000;
         }
         if(!p.n) return;
+        if(api.exists(inventoryEquip) && !gate.failures) p.n=1; // wait for actual carry count before requesting another
         // No yield between snapshot and submission. Never touch the controlled ped.
         if(!(api.get<Ped>(id::player)==pair.me) || !(api.get<Ped>(id::secondary)==pair.mate)
            || api.get<int>(id::inventory,pair.mate)!=tree.inv
@@ -165,22 +173,18 @@ struct Session {
             Record check;
             if(carries(pair.mate,g.id)==p.take || !tree.read(g.key,check)
                || check.item()!=g.id || check.slot()!=0x7A78C04D) return;
-            note("%s%s %08X suppressed=%d vehicle=%d mateInv=%d",cfg.observe?"Observe: ":"",p.take?"take":"stow",g.id,g.quiet,seated,tree.inv);
+            note("%s%s %08X suppressed=%d vehicle=%d mateInv=%d equipFlag=%d",cfg.observe?"Observe: ":"",p.take?"take":"stow",g.id,g.quiet,seated,tree.inv,int(check.data[40]));
         }
         if(cfg.observe) { gate.after=now+5000; return; }
-        Ped vehicle=nearbyVehicle(pair);
-        if(!submit(pair.mate,tree.inv,p,vehicle)) {
-            note("Storage refused vehicleEntity=%d",vehicle.valid());
-            if(!p.take || !api.exists(equipGuid)) {
-                gate.fail(now);
-                if(gate.failures<2) nextScan=gate.after;
-                return;
-            }
-            // One owned GUID at a time. A void return is NOT success.
-            p.n=1;
-            bool draw=classify(held(pair.me))==Kind::longGun || gate.failures>0;
-            note("Try owned GUID item=%08X draw=%d",p.move[0].id,draw);
-            if(!carries(pair.mate,p.move[0].id)) tryOwnedGun(pair.mate,p.move[0].key,draw);
+        auto& gun=p.move[0];
+        if(api.exists(inventoryEquip) && !gate.failures) {
+            int result=setInventoryEquipped(tree.inv,gun.key,p.take);
+            note("Inventory equip item=%08X on=%d result=%d",gun.id,p.take,result);
+        } else if(!submit(pair.mate,tree.inv,p,nearbyVehicle(pair))) {
+            gate.fail(now);
+            note("Storage refused; no copies will be created");
+            if(gate.failures<2) nextScan=gate.after;
+            return;
         }
         beforeRequest=have;
         pending=p;
@@ -221,7 +225,11 @@ struct Session {
         if(changed) {
             note("Player=%08X partner=%08X vehicle=%d",a,b,seated);
             lastPlayer=a; lastHand=0; nextHand=0;
-            if(mine!=Kind::other) refreshHandRack();
+            if(mine==Kind::longGun) refreshHandRack();
+        }
+        // The AI owns its pistol. Never contest it, even if a long gun is missing.
+        if(theirs==Kind::pistol || mine==Kind::pistol) {
+            lastHand=0; prevMate=b; poseAt=0; return;
         }
         if(poseAt && (mine!=Kind::other || seated)) poseAt=0;
         if(poseAt && now>=poseAt) {
@@ -239,7 +247,7 @@ struct Session {
         U target=hand(mine,theirs,b,mate,cfg.prefer);
         // Mirror a specific model change when both own and carry that gun.
         // On initial draw, preserve the installed suppressor preference.
-        if(mine!=Kind::other && carries(pair.mate,a)
+        if(mine==Kind::longGun && carries(pair.mate,a)
            && (!target || !synced || (changed && mine==theirs))) {
             auto preferred=mate.find(target?target:b);
             auto exact=mate.find(a);
@@ -268,7 +276,7 @@ static bool compatible() {
 [[maybe_unused]] static void run() {
     paths();
     if(!*ini || !compatible()) return;
-    note("CompanionArms 0.1.3 experimental / 1794606036");
+    note("CompanionArms 0.1.4 experimental / 1794606036 original weapons only");
     static Session s{};
     Settings cfg{};
     Q refresh=0;

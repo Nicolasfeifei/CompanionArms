@@ -164,7 +164,7 @@ struct Batch {
 };
 static_assert(sizeof(Transfer)==48 && offsetof(Transfer,guid)==12 && offsetof(Transfer,direction)==28
     && offsetof(Transfer,draw)==32 && offsetof(Batch,items)==40 && offsetof(Batch,pool)==168);
-constexpr Q equipGuid=0xC2A86DC7ED046A01, currentVehicle=0xE5D157829F6B52FE,
+constexpr Q inventoryEquip=0x7AD89F2F8CBCEE1D, currentVehicle=0xE5D157829F6B52FE,
             lastVehicle=0xF4F4E615D069188D;
 inline Ped nearbyVehicle(const Pair& pair) {
     Ped v{};
@@ -180,9 +180,9 @@ inline Ped nearbyVehicle(const Pair& pair) {
     }
     return v;
 }
-inline void tryOwnedGun(Ped mate,Guid guid,bool draw) {
+inline int setInventoryEquipped(int inv,Guid guid,bool enabled) {
     alignas(16) Guid key[2]={guid,{}};
-    api.get<U>(equipGuid,mate,key,int(draw),0,0,0,0);
+    return api.get<int>(inventoryEquip,inv,key,int(enabled),0u);
 }
 inline bool submit(Ped mate,int inv,const Plan& plan,Ped vehicle) {
     // The game can consume the list asynchronously. Never use a stack pointer.

@@ -67,7 +67,8 @@ inline Plan plan(int wanted,const Rack& other,bool prefer) {
 }
 // Zero means leave the hand alone. A pistol is never a fallback for a rifle.
 inline U hand(Kind player,Kind partner,U current,const Rack& rack,bool prefer) {
-    if(player==Kind::other) return partner==Kind::other ? 0 : emptyHand;
+    if(partner==Kind::pistol || player==Kind::pistol) return 0;
+    if(player==Kind::other) return partner==Kind::longGun ? emptyHand : 0;
     const Gun* best=nullptr;
     int score=-1;
     for(int i=0;i<rack.n;++i) {
@@ -76,7 +77,7 @@ inline U hand(Kind player,Kind partner,U current,const Rack& rack,bool prefer) {
         int rank=(prefer && g.quiet?2:0)+(g.id==current?1:0);
         if(rank>score) { best=&g; score=rank; }
     }
-    if(!best) return partner!=Kind::other && partner!=player ? emptyHand : 0;
+    if(!best) return 0;
     return current==best->id ? 0 : best->id;
 }
 struct Gate {
